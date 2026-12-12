@@ -13297,8 +13297,7 @@ class BaseLLMHTTPHandler:
         if request_fields:
             data.update(request_fields)
 
-        log_request: Final = partial(_log_generate_content_request, logging_obj, contents, api_base, headers)
-        log_request(data)
+        _log_generate_content_request(logging_obj, contents, api_base, headers, data)
 
         def post(body: Mapping[str, object]) -> httpx.Response:
             return sync_httpx_client.post(
@@ -13306,8 +13305,8 @@ class BaseLLMHTTPHandler:
             )
 
         try:
-            sent_body, response = post_with_accepted_thought_signatures_sync(
-                data, with_placeholder_native_thought_signatures, None, post, log_request
+            _, response = post_with_accepted_thought_signatures_sync(
+                data, with_placeholder_native_thought_signatures, None, post, logging_obj, model
             )
             if stream:
                 return GoogleGenAIGenerateContentStreamingIterator(
@@ -13317,7 +13316,7 @@ class BaseLLMHTTPHandler:
                     generate_content_provider_config=generate_content_provider_config,
                     litellm_metadata=litellm_metadata or {},
                     custom_llm_provider=custom_llm_provider,
-                    request_body=dict(sent_body),
+                    request_body=dict(data),
                     hidden_params=_google_genai_streaming_hidden_params(
                         api_base=api_base,
                         litellm_params=litellm_params,
@@ -13404,8 +13403,7 @@ class BaseLLMHTTPHandler:
         if request_fields:
             data.update(request_fields)
 
-        log_request: Final = partial(_log_generate_content_request, logging_obj, contents, api_base, headers)
-        log_request(data)
+        _log_generate_content_request(logging_obj, contents, api_base, headers, data)
 
         async def post(body: Mapping[str, object]) -> httpx.Response:
             return await async_httpx_client.post(
@@ -13413,8 +13411,8 @@ class BaseLLMHTTPHandler:
             )
 
         try:
-            sent_body, response = await post_with_accepted_thought_signatures_async(
-                data, with_placeholder_native_thought_signatures, None, post, log_request
+            _, response = await post_with_accepted_thought_signatures_async(
+                data, with_placeholder_native_thought_signatures, None, post, logging_obj, model
             )
             if stream:
                 return AsyncGoogleGenAIGenerateContentStreamingIterator(
@@ -13424,7 +13422,7 @@ class BaseLLMHTTPHandler:
                     generate_content_provider_config=generate_content_provider_config,
                     litellm_metadata=litellm_metadata or {},
                     custom_llm_provider=custom_llm_provider,
-                    request_body=dict(sent_body),
+                    request_body=dict(data),
                     hidden_params=_google_genai_streaming_hidden_params(
                         api_base=api_base,
                         litellm_params=litellm_params,
