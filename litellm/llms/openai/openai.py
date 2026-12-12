@@ -34,6 +34,7 @@ from openai._legacy_response import LegacyAPIResponse
 from openai._models import construct_type
 from openai._types import RequestOptions
 from openai.pagination import SyncCursorPage
+from openai.resources.embeddings import Embeddings
 from openai.types import CreateEmbeddingResponse
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from openai.types.file_deleted import FileDeleted
@@ -89,6 +90,7 @@ from litellm.utils import (
     ProviderConfigManager,
     convert_to_model_response_object,
     get_base_model_from_metadata,
+    supports_factory,
 )
 
 from ...types.llms import openai as openai_types
@@ -126,6 +128,11 @@ openaiOSeriesConfig: Final = OpenAIOSeriesConfig()
 openAIGPT5Config: Final = OpenAIGPT5Config()
 
 
+_MISTRAL_EMBEDDING_PARAM_NAMES: Final[Mapping[str, str]] = types.MappingProxyType(
+    {"encoding_format": "encoding_format", "dimensions": "output_dimension"}
+)
+
+
 class MistralEmbeddingConfig:
     """
     Reference: https://docs.mistral.ai/api/#operation/createEmbedding
@@ -158,16 +165,25 @@ class MistralEmbeddingConfig:
             and v is not None
         }
 
-    def get_supported_openai_params(self):
-        return [
-            "encoding_format",
-        ]
+    def get_supported_openai_params(self, model: str | None = None):
+        if model is not None and supports_factory(
+            model.removeprefix("mistral/"), "mistral", "supports_embedding_dimensions"
+        ):
+            return ["encoding_format", "dimensions"]
+        return ["encoding_format"]
 
-    def map_openai_params(self, non_default_params: Mapping[str, object], optional_params: dict[str, object]):
-        for param, value in non_default_params.items():
-            if param == "encoding_format":
-                optional_params["encoding_format"] = value
-        return optional_params
+    def map_openai_params(
+        self, non_default_params: Mapping[str, object], optional_params: dict[str, object], model: str | None = None
+    ):
+        supported_params: Final = self.get_supported_openai_params(model=model)
+        return {
+            **optional_params,
+            **{
+                _MISTRAL_EMBEDDING_PARAM_NAMES[param]: value
+                for param, value in non_default_params.items()
+                if param in supported_params
+            },
+        }
 
 
 class OpenAIConfig(BaseConfig):
@@ -447,6 +463,7 @@ _EXTRA_HEADERS_ADAPTER: Final = TypeAdapter[dict[str, str | InstanceOf[Omit]] | 
     dict[str, str | InstanceOf[Omit]] | None
 )
 _EXTRA_QUERY_ADAPTER: Final = TypeAdapter[dict[str, object] | None](dict[str, object] | None)
+_EMBEDDINGS_CREATE_PARAMS: Final = frozenset(inspect.signature(Embeddings.create).parameters)
 _NO_EXTRA_HEADERS: Final[Mapping[str, str | Omit]] = types.MappingProxyType({})
 _SDK_OPTION_KEYS: Final = frozenset(("extra_headers", "extra_query", "extra_body"))
 _CLIENT_API_KEY_ONLY_AUTH: Final[Mapping[str, Mapping[str, bool]]] = (
@@ -511,6 +528,18 @@ def _request_without_sdk_transform(
         **_CLIENT_API_KEY_ONLY_AUTH,  # pyright: ignore[reportArgumentType]  # openai<3 make_request_options has no security kwarg
     )
     return body, options
+
+
+def _embedding_request_without_sdk_transform(
+    data: Mapping[str, object], timeout: float | httpx.Timeout
+) -> tuple[Mapping[str, object], RequestOptions] | None:
+    """
+    `Embeddings.create` defaults a missing `encoding_format` to base64 and raises TypeError on a keyword it does not
+    declare, such as Mistral's `output_dimension`, so both shapes are posted as they are.
+    """
+    if "encoding_format" in data and _EMBEDDINGS_CREATE_PARAMS.issuperset(data):
+        return None
+    return _request_without_sdk_transform(data, timeout)
 
 
 class OpenAIChatCompletion(BaseLLM, BaseOpenAILLM):
@@ -1549,8 +1578,9 @@ class OpenAIChatCompletion(BaseLLM, BaseOpenAILLM):
         timeout: float | httpx.Timeout,
         logging_obj: LiteLLMLoggingObj,
     ) -> LegacyAPIResponse[CreateEmbeddingResponse]:
-        if "encoding_format" not in data:
-            body, options = _request_without_sdk_transform(data, timeout)
+        bypass_request: Final = _embedding_request_without_sdk_transform(data, timeout)
+        if bypass_request is not None:
+            body, options = bypass_request
             bypass_response: Final = await openai_aclient.post(
                 "/embeddings", body=body, options=options, cast_to=CreateEmbeddingResponse
             )
@@ -1566,8 +1596,9 @@ class OpenAIChatCompletion(BaseLLM, BaseOpenAILLM):
         timeout: float | httpx.Timeout,
         logging_obj: LiteLLMLoggingObj,
     ) -> LegacyAPIResponse[CreateEmbeddingResponse]:
-        if "encoding_format" not in data:
-            body, options = _request_without_sdk_transform(data, timeout)
+        bypass_request: Final = _embedding_request_without_sdk_transform(data, timeout)
+        if bypass_request is not None:
+            body, options = bypass_request
             bypass_response: Final = openai_client.post(
                 "/embeddings", body=body, options=options, cast_to=CreateEmbeddingResponse
             )
